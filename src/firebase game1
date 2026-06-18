@@ -1,0 +1,12 @@
+import { initializeApp } from "firebase/app";
+
+const firebaseConfig = {
+  // tempel config Firebase kamu di sini
+};
+
+const app = initializeApp(firebaseConfig);
+
+export default app;
+const firebaseConfig = {
+  // tempel config Firebase kamu di sini
+};
