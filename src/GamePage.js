@@ -9,6 +9,8 @@ import imgStars from './assets/game-stars.svg';
 const lanes = [0, 1, 2];
 const skyDuration = 60;
 const skyLives = 3;
+const skyCrystalTarget = 25;
+const profileStorageKey = 'najwa-game-profile-v2';
 const memoryIcons = ['A', 'B', 'C', 'D', 'E', 'F'];
 const colorWords = ['Merah', 'Biru', 'Hijau', 'Kuning'];
 const colorStyles = {
@@ -23,33 +25,53 @@ const gameMenu = [
     id: 'sky',
     title: 'Najwa Sky Dash',
     tag: 'Arcade',
-    description: 'Tangkap kristal, hindari meteor, kumpulkan combo, dan kejar rekor tertinggi.',
+    goal: 'Misi: 25 kristal',
+    description: 'Hindari meteor, buru kristal biru dan ungu, lalu pakai shield untuk bertahan lebih lama.',
   },
   {
     id: 'memory',
     title: 'Memory Match',
     tag: 'Puzzle',
+    goal: 'Misi: 6 pasangan',
     description: 'Buka kartu, ingat posisinya, lalu temukan semua pasangan secepat mungkin.',
   },
   {
     id: 'math',
     title: 'Math Sprint',
     tag: 'Cepat',
+    goal: 'Misi: 12 jawaban',
     description: 'Jawab soal tambah dan kurang sebelum waktu habis untuk menumpuk skor.',
   },
   {
     id: 'color',
     title: 'Color Match',
     tag: 'Fokus',
+    goal: 'Misi: 80 skor',
     description: 'Pilih warna tulisan, bukan kata yang tertulis. Kelihatannya gampang, sampai mulai cepat.',
   },
   {
     id: 'stars',
     title: 'Star Catcher',
     tag: 'Refleks',
+    goal: 'Misi: 18 bintang',
     description: 'Tekan bintang yang muncul acak di papan. Makin banyak kena, makin tinggi skor.',
   },
 ];
+
+const missionSteps = [
+  'Pilih satu misi dari kartu game.',
+  'Baca target misi sebelum mulai.',
+  'Mainkan ronde sampai waktu habis.',
+  'Skor terbaik akan tersimpan sebagai progres akademi.',
+];
+
+const rewardRules = {
+  sky: score => Math.min(180, 40 + Math.floor(score / 5)),
+  memory: score => Math.max(45, Math.floor(score)),
+  math: score => 35 + Math.floor(score / 3),
+  color: score => 35 + Math.floor(score / 2),
+  stars: score => 30 + score * 4,
+};
 
 const gameImages = {
   sky: imgSky,
@@ -67,16 +89,66 @@ function shuffle(items) {
   return [...items].sort(() => Math.random() - 0.5);
 }
 
-function createDrop(level) {
+function createEmptyProfile() {
+  return {
+    xp: 0,
+    completed: [],
+    bestScores: {},
+    recent: [],
+  };
+}
+
+function loadGameProfile() {
+  try {
+    const savedProfile = window.localStorage.getItem(profileStorageKey);
+    return savedProfile ? { ...createEmptyProfile(), ...JSON.parse(savedProfile) } : createEmptyProfile();
+  } catch (error) {
+    return createEmptyProfile();
+  }
+}
+
+function saveGameProfile(profile) {
+  window.localStorage.setItem(profileStorageKey, JSON.stringify(profile));
+}
+
+function getRankName(xp) {
+  if (xp >= 900) return 'Legenda Orbit';
+  if (xp >= 520) return 'Pilot Bintang';
+  if (xp >= 240) return 'Penjelajah';
+  return 'Kadet Langit';
+}
+
+function createDrop(level, options = {}) {
   const roll = Math.random();
-  const type = roll > 0.82 ? 'gold' : roll > 0.28 ? 'crystal' : 'meteor';
+  const shieldChance = Math.min(0.12, 0.05 + level * 0.006);
+  const megaCrystalChance = Math.min(0.18, 0.08 + level * 0.012);
+  const meteorChance = Math.min(0.38, 0.22 + level * 0.018);
+  let type = 'crystal';
+
+  if (options.forceType) {
+    type = options.forceType;
+  } else if (roll < meteorChance) {
+    type = level >= 4 && Math.random() > 0.72 ? 'fast-meteor' : 'meteor';
+  } else if (roll > 1 - shieldChance) {
+    type = 'shield';
+  } else if (roll > 1 - shieldChance - megaCrystalChance) {
+    type = 'mega-crystal';
+  } else if (roll > 0.86) {
+    type = 'gold';
+  }
 
   return {
     id: `${Date.now()}-${Math.random()}`,
     type,
     lane: randomItem(lanes),
     y: -12,
-    speed: type === 'meteor' ? 1.55 + level * 0.2 : 1.2 + level * 0.16,
+    speed: type === 'fast-meteor'
+      ? 1.95 + level * 0.22
+      : type === 'meteor'
+        ? 1.5 + level * 0.18
+        : type === 'shield'
+          ? 1.08 + level * 0.1
+          : 1.18 + level * 0.14,
   };
 }
 
@@ -127,28 +199,76 @@ function GameShell({ title, eyebrow, description, children, onBack }) {
   );
 }
 
-function GameMenu({ username, onSelectGame, onExitGame, onLogout }) {
+function GameMenu({ username, profile, onSelectGame, onExitGame, onLogout }) {
+  const level = Math.floor(profile.xp / 120) + 1;
+  const levelProgress = profile.xp % 120;
+  const completedCount = profile.completed.length;
+  const nextMission = gameMenu.find(game => !profile.completed.includes(game.id)) || gameMenu[0];
+
   return (
     <div className="game-card game-suite">
-      <div className="suite-header">
+      <div className="suite-header academy-hero">
         <div>
           <img src={dashboardImg} alt="Dashboard illustration" className="dashboard-illustration" />
           <p className="game-kicker">Game Najwa</p>
-          <h1>Pilih 5 Game Seru</h1>
-          <p>Halo {username}, pilih game yang ingin dimainkan. Setiap game punya tantangan dan skor sendiri.</p>
+          <h1>Akademi Bintang Najwa</h1>
+          <p>Halo {username}, selesaikan misi satu per satu, kumpulkan XP, dan naik rank sebagai pilot bintang.</p>
+          <div className="academy-actions">
+            <button className="start-game" type="button" onClick={() => onSelectGame(nextMission.id)}>
+              Lanjut Misi: {nextMission.title}
+            </button>
+          </div>
+        </div>
+        <div className="academy-map" aria-label="Alur bermain">
+          {missionSteps.map((step, index) => (
+            <div className="academy-step" key={step}>
+              <span>{index + 1}</span>
+              <p>{step}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mission-panel">
+        <div>
+          <span>Rank</span>
+          <strong>{getRankName(profile.xp)}</strong>
+          <p>Level {level} - {levelProgress}/120 XP</p>
+        </div>
+        <div>
+          <span>Misi Selesai</span>
+          <strong>{completedCount}/5</strong>
+          <p>{completedCount === 5 ? 'Semua arena sudah ditaklukkan.' : 'Selesaikan tiap game untuk melengkapi akademi.'}</p>
+        </div>
+        <div className="mission-progress">
+          <span>Progres Level</span>
+          <div className="progress-bar">
+            <div className="progress-fill" style={{ width: `${(levelProgress / 120) * 100}%` }} />
+          </div>
         </div>
       </div>
 
       <div className="suite-grid">
         {gameMenu.map(game => (
-          <button key={game.id} className={`suite-game-card ${game.id}`} type="button" onClick={() => onSelectGame(game.id)}>
+          <button key={game.id} className={`suite-game-card ${game.id} ${profile.completed.includes(game.id) ? 'cleared' : ''}`} type="button" onClick={() => onSelectGame(game.id)}>
             <img src={gameImages[game.id]} alt={`${game.title} icon`} className="suite-illustration" />
-            <span>{game.tag}</span>
+            <span>{profile.completed.includes(game.id) ? 'Selesai' : game.tag}</span>
             <strong>{game.title}</strong>
+            <em>{game.goal}</em>
             <p>{game.description}</p>
+            <small>{profile.completed.includes(game.id) ? 'Rekor tersimpan' : 'Klik untuk mulai'} - Skor: {profile.bestScores[game.id] || 0}</small>
           </button>
         ))}
       </div>
+
+      {profile.recent.length > 0 && (
+        <div className="recent-missions">
+          <span>Aktivitas terbaru</span>
+          {profile.recent.map(item => (
+            <p key={`${item.id}-${item.time}`}>{item.title}: skor {item.score}, +{item.xp} XP</p>
+          ))}
+        </div>
+      )}
 
       <div className="game-actions">
         <button className="start-game" type="button" onClick={onExitGame}>
@@ -162,38 +282,68 @@ function GameMenu({ username, onSelectGame, onExitGame, onLogout }) {
   );
 }
 
-function SkyDashGame({ username, onBack }) {
+function SkyDashGame({ username, onBack, onComplete }) {
   const [status, setStatus] = useState('ready');
   const [playerLane, setPlayerLane] = useState(1);
   const [drops, setDrops] = useState([]);
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(skyLives);
   const [combo, setCombo] = useState(0);
+  const [crystals, setCrystals] = useState(0);
+  const [shield, setShield] = useState(0);
   const [timeLeft, setTimeLeft] = useState(skyDuration);
-  const [message, setMessage] = useState('Tangkap kristal, hindari meteor.');
+  const [message, setMessage] = useState('Buru kristal, ambil shield, dan hindari meteor.');
   const [bestScore, setBestScore] = useState(() => Number(window.localStorage.getItem('najwa-sky-dash-best') || 0));
 
   const lastSpawnRef = useRef(0);
   const lastTimerRef = useRef(Date.now());
+  const reportedRoundRef = useRef(false);
   const level = useMemo(() => Math.min(8, Math.floor(score / 120) + 1), [score]);
   const playerLeft = `${playerLane * 33.33 + 16.66}%`;
+  const activeCrystals = useMemo(
+    () => drops.filter(drop => drop.type === 'crystal' || drop.type === 'mega-crystal').length,
+    [drops]
+  );
+  const activeMeteors = useMemo(
+    () => drops.filter(drop => drop.type === 'meteor' || drop.type === 'fast-meteor').length,
+    [drops]
+  );
 
-  const resetRound = () => {
+  const resetRound = useCallback(() => {
     setPlayerLane(1);
     setDrops([]);
     setScore(0);
     setLives(skyLives);
     setCombo(0);
+    setCrystals(0);
+    setShield(0);
     setTimeLeft(skyDuration);
-    setMessage('Tangkap kristal, hindari meteor.');
+    setMessage('Buru kristal, ambil shield, dan hindari meteor.');
+    reportedRoundRef.current = false;
     lastSpawnRef.current = 0;
     lastTimerRef.current = Date.now();
-  };
+  }, []);
 
-  const startRound = () => {
+  const startRound = useCallback(() => {
     resetRound();
+    setDrops([
+      {
+        ...createDrop(1),
+        type: 'crystal',
+        lane: randomItem(lanes),
+        y: -12,
+        speed: 1.18 + 1 * 0.14,
+      },
+      {
+        ...createDrop(1),
+        type: 'meteor',
+        lane: randomItem(lanes),
+        y: -28,
+        speed: 1.5 + 1 * 0.18,
+      },
+    ]);
     setStatus('playing');
-  };
+  }, [resetRound]);
 
   const finishRound = useCallback(finalScore => {
     setStatus('finished');
@@ -201,11 +351,16 @@ function SkyDashGame({ username, onBack }) {
     setCombo(0);
     setMessage(finalScore >= bestScore ? 'Rekor baru! Mainmu makin rapi.' : 'Ronde selesai. Coba kejar rekor lagi.');
 
+    if (!reportedRoundRef.current) {
+      reportedRoundRef.current = true;
+      onComplete('sky', finalScore);
+    }
+
     if (finalScore > bestScore) {
       setBestScore(finalScore);
       window.localStorage.setItem('najwa-sky-dash-best', String(finalScore));
     }
-  }, [bestScore]);
+  }, [bestScore, onComplete]);
 
   const movePlayer = useCallback(direction => {
     if (status === 'ready' || status === 'finished') {
@@ -257,7 +412,7 @@ function SkyDashGame({ username, onBack }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [movePlayer, status, togglePause]);
+  }, [movePlayer, startRound, status, togglePause]);
 
   useEffect(() => {
     if (status !== 'playing') {
@@ -282,7 +437,10 @@ function SkyDashGame({ username, onBack }) {
         let scoreDelta = 0;
         let livesDelta = 0;
         let collected = 0;
+        let collectedCrystals = 0;
+        let shieldDelta = 0;
         let hitMeteor = false;
+        let blockedMeteor = false;
         const nextDrops = [];
 
         currentDrops.forEach(drop => {
@@ -290,12 +448,30 @@ function SkyDashGame({ username, onBack }) {
           const isOnPlayer = movedDrop.lane === playerLane && movedDrop.y >= 78 && movedDrop.y <= 92;
 
           if (isOnPlayer) {
-            if (movedDrop.type === 'meteor') {
-              livesDelta -= 1;
-              hitMeteor = true;
+            if (movedDrop.type === 'meteor' || movedDrop.type === 'fast-meteor') {
+              if (shield > 0) {
+                shieldDelta -= 1;
+                blockedMeteor = true;
+                scoreDelta += 8;
+              } else {
+                livesDelta -= 1;
+                hitMeteor = true;
+              }
             } else {
               collected += 1;
-              scoreDelta += movedDrop.type === 'gold' ? 25 : 10;
+              if (movedDrop.type === 'shield') {
+                shieldDelta += 1;
+                scoreDelta += 12;
+              } else if (movedDrop.type === 'mega-crystal') {
+                collectedCrystals += 3;
+                scoreDelta += 35 + level * 2;
+              } else if (movedDrop.type === 'gold') {
+                collectedCrystals += 1;
+                scoreDelta += 22;
+              } else {
+                collectedCrystals += 1;
+                scoreDelta += 10 + level;
+              }
             }
             return;
           }
@@ -311,7 +487,33 @@ function SkyDashGame({ username, onBack }) {
             setScore(currentScore => currentScore + scoreDelta + Math.max(0, nextCombo - 1) * 2);
             return nextCombo;
           });
-          setMessage(collected > 1 ? 'Combo bagus!' : 'Kena! Ambil lagi.');
+
+          if (shieldDelta > 0) {
+            setShield(currentShield => Math.min(3, currentShield + shieldDelta));
+            setMessage('Shield aktif. Satu meteor bisa ditahan.');
+          }
+
+          if (collectedCrystals > 0) {
+            setCrystals(currentCrystals => {
+              const nextCrystals = currentCrystals + collectedCrystals;
+              if (nextCrystals >= skyCrystalTarget && currentCrystals < skyCrystalTarget) {
+                setMessage('Target kristal tercapai! Kejar skor setinggi mungkin.');
+              } else {
+                setMessage(collectedCrystals >= 3 ? 'Kristal ungu besar!' : 'Kristal terkumpul!');
+              }
+              return nextCrystals;
+            });
+          } else if (shieldDelta > 0) {
+            setMessage('Shield aktif. Satu meteor bisa ditahan.');
+          } else {
+            setMessage(collected > 1 ? 'Combo bagus!' : 'Kena! Ambil lagi.');
+          }
+        }
+
+        if (blockedMeteor) {
+          setShield(currentShield => Math.max(0, currentShield + shieldDelta));
+          setCombo(0);
+          setMessage('Shield pecah menahan meteor!');
         }
 
         if (hitMeteor) {
@@ -326,9 +528,21 @@ function SkyDashGame({ username, onBack }) {
           });
         }
 
-        const spawnDelay = Math.max(360, 850 - level * 55);
+        const spawnDelay = Math.max(310, 780 - level * 48);
         if (now - lastSpawnRef.current > spawnDelay) {
-          nextDrops.push(createDrop(level));
+          const meteorDrop = createDrop(level, { forceType: 'meteor' });
+          const crystalDrop = createDrop(level, { forceType: 'crystal' });
+          nextDrops.push(meteorDrop, crystalDrop);
+
+          if (level >= 3 && Math.random() > 0.5) {
+            const extraDrop = createDrop(level);
+            const laneWithoutMeteorCrystal = lanes.filter(lane => lane !== meteorDrop.lane && lane !== crystalDrop.lane);
+            if (laneWithoutMeteorCrystal.length > 0) {
+              nextDrops.push({ ...extraDrop, lane: randomItem(laneWithoutMeteorCrystal), y: -24 });
+            } else {
+              nextDrops.push({ ...extraDrop, y: -24 });
+            }
+          }
           lastSpawnRef.current = now;
         }
 
@@ -337,7 +551,7 @@ function SkyDashGame({ username, onBack }) {
     }, 32);
 
     return () => window.clearInterval(loop);
-  }, [finishRound, level, playerLane, score, status]);
+  }, [finishRound, level, playerLane, score, shield, status]);
 
   const progress = (timeLeft / skyDuration) * 100;
 
@@ -345,12 +559,27 @@ function SkyDashGame({ username, onBack }) {
     <GameShell
       title="Kejar Kristal Langit"
       eyebrow="Najwa Sky Dash"
-      description={`Halo ${username}, geser ke kiri dan kanan untuk mengambil kristal sambil menghindari meteor.`}
+      description={`Halo ${username}, geser ke kiri dan kanan untuk mencari kristal sambil menghindari hujan meteor.`}
       onBack={onBack}
     >
       <div className="best-score inline-best">
         <span>Rekor</span>
         <strong>{bestScore}</strong>
+      </div>
+
+      <div className="mission-brief">
+        <strong>Misi aktif</strong>
+        <span>Kumpulkan {skyCrystalTarget} kristal. Kristal ungu bernilai 3, shield menahan satu meteor, meteor merah mengurangi nyawa.</span>
+      </div>
+
+      <div className="crystal-mission" aria-label={`Kristal terkumpul ${Math.min(crystals, skyCrystalTarget)} dari ${skyCrystalTarget}`}>
+        <div className="crystal-mission-head">
+          <span>Target Kristal</span>
+          <strong>{Math.min(crystals, skyCrystalTarget)}/{skyCrystalTarget}</strong>
+        </div>
+        <div className="crystal-track">
+          <div className="crystal-fill" style={{ width: `${Math.min(100, (crystals / skyCrystalTarget) * 100)}%` }} />
+        </div>
       </div>
 
       {/* Level progress / XP bar */}
@@ -369,7 +598,11 @@ function SkyDashGame({ username, onBack }) {
         <div><span>Skor</span><strong>{score}</strong></div>
         <div><span>Level</span><strong>{level}</strong></div>
         <div><span>Combo</span><strong>{combo}x</strong></div>
+        <div><span>Kristal</span><strong>{crystals}</strong></div>
+        <div><span>Shield</span><strong>{shield}</strong></div>
         <div><span>Nyawa</span><strong>{lives}</strong></div>
+        <div><span>Kristal Aktif</span><strong>{activeCrystals}</strong></div>
+        <div><span>Meteor Aktif</span><strong>{activeMeteors}</strong></div>
       </div>
 
       <div className="timer-track" aria-label={`Sisa waktu ${timeLeft} detik`}>
@@ -379,6 +612,8 @@ function SkyDashGame({ username, onBack }) {
       <div className="sky-arena">
         <div className="lane lane-one" />
         <div className="lane lane-two" />
+        <div className="lane lane-three" />
+        <div className="lane-highlight" style={{ left: playerLeft }} aria-hidden="true" />
 
         {drops.map(drop => (
           <div
@@ -389,7 +624,7 @@ function SkyDashGame({ username, onBack }) {
           />
         ))}
 
-        <div className="player-ship" style={{ left: playerLeft }} aria-hidden="true">
+        <div className={`player-ship ${shield > 0 ? 'shielded' : ''}`} style={{ left: playerLeft }} aria-hidden="true">
           <div className="ship-core" />
         </div>
 
@@ -417,7 +652,7 @@ function SkyDashGame({ username, onBack }) {
   );
 }
 
-function MemoryMatchGame({ onBack }) {
+function MemoryMatchGame({ onBack, onComplete }) {
   const createDeck = () => shuffle([...memoryIcons, ...memoryIcons].map((value, index) => ({
     id: `${value}-${index}`,
     value,
@@ -428,6 +663,7 @@ function MemoryMatchGame({ onBack }) {
   const [openCards, setOpenCards] = useState([]);
   const [moves, setMoves] = useState(0);
   const [message, setMessage] = useState('Buka dua kartu yang sama.');
+  const reportedRoundRef = useRef(false);
 
   const matchedCount = deck.filter(card => card.matched).length;
 
@@ -436,6 +672,7 @@ function MemoryMatchGame({ onBack }) {
     setOpenCards([]);
     setMoves(0);
     setMessage('Buka dua kartu yang sama.');
+    reportedRoundRef.current = false;
   };
 
   const flipCard = card => {
@@ -468,10 +705,12 @@ function MemoryMatchGame({ onBack }) {
   };
 
   useEffect(() => {
-    if (matchedCount === deck.length) {
+    if (matchedCount === deck.length && !reportedRoundRef.current) {
+      reportedRoundRef.current = true;
       setMessage(`Selesai dalam ${moves} langkah.`);
+      onComplete('memory', Math.max(30, 120 - moves * 5));
     }
-  }, [deck.length, matchedCount, moves]);
+  }, [deck.length, matchedCount, moves, onComplete]);
 
   return (
     <GameShell
@@ -507,7 +746,7 @@ function MemoryMatchGame({ onBack }) {
   );
 }
 
-function MathSprintGame({ onBack }) {
+function MathSprintGame({ onBack, onComplete }) {
   const [question, setQuestion] = useState(createMathQuestion);
   const [answer, setAnswer] = useState('');
   const [score, setScore] = useState(0);
@@ -515,6 +754,7 @@ function MathSprintGame({ onBack }) {
   const [timeLeft, setTimeLeft] = useState(45);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('Tekan mulai, lalu jawab secepat mungkin.');
+  const reportedRoundRef = useRef(false);
 
   useEffect(() => {
     if (!running) {
@@ -526,6 +766,10 @@ function MathSprintGame({ onBack }) {
         if (currentTime <= 1) {
           setRunning(false);
           setMessage('Waktu habis. Tekan mulai untuk ronde baru.');
+          if (!reportedRoundRef.current) {
+            reportedRoundRef.current = true;
+            onComplete('math', score);
+          }
           return 0;
         }
         return currentTime - 1;
@@ -533,7 +777,7 @@ function MathSprintGame({ onBack }) {
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [onComplete, running, score]);
 
   const start = () => {
     setQuestion(createMathQuestion());
@@ -542,6 +786,7 @@ function MathSprintGame({ onBack }) {
     setStreak(0);
     setTimeLeft(45);
     setRunning(true);
+    reportedRoundRef.current = false;
     setMessage('Gas terus.');
   };
 
@@ -595,11 +840,12 @@ function MathSprintGame({ onBack }) {
   );
 }
 
-function ColorMatchGame({ onBack }) {
+function ColorMatchGame({ onBack, onComplete }) {
   const [round, setRound] = useState(createColorRound);
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [message, setMessage] = useState('Pilih warna tulisan, bukan kata.');
+  const reportedRoundRef = useRef(false);
 
   const chooseColor = color => {
     if (lives === 0) {
@@ -613,6 +859,10 @@ function ColorMatchGame({ onBack }) {
       setLives(currentLives => {
         const nextLives = Math.max(0, currentLives - 1);
         setMessage(nextLives === 0 ? 'Game selesai. Reset untuk coba lagi.' : 'Salah warna. Coba lagi.');
+        if (nextLives === 0 && !reportedRoundRef.current) {
+          reportedRoundRef.current = true;
+          onComplete('color', score);
+        }
         return nextLives;
       });
     }
@@ -625,6 +875,7 @@ function ColorMatchGame({ onBack }) {
     setScore(0);
     setLives(3);
     setMessage('Pilih warna tulisan, bukan kata.');
+    reportedRoundRef.current = false;
   };
 
   return (
@@ -663,12 +914,14 @@ function ColorMatchGame({ onBack }) {
   );
 }
 
-function StarCatcherGame({ onBack }) {
+function StarCatcherGame({ onBack, onComplete }) {
+  const starTarget = 18;
   const [activeCell, setActiveCell] = useState(() => Math.floor(Math.random() * 9));
   const [score, setScore] = useState(0);
   const [timeLeft, setTimeLeft] = useState(30);
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('Tekan mulai, lalu tangkap bintang yang menyala.');
+  const reportedRoundRef = useRef(false);
 
   useEffect(() => {
     if (!running) {
@@ -680,6 +933,10 @@ function StarCatcherGame({ onBack }) {
         if (currentTime <= 1) {
           setRunning(false);
           setMessage('Waktu habis. Berapa bintang yang bisa kamu kalahkan berikutnya?');
+          if (!reportedRoundRef.current) {
+            reportedRoundRef.current = true;
+            onComplete('stars', score);
+          }
           return 0;
         }
         return currentTime - 1;
@@ -688,12 +945,13 @@ function StarCatcherGame({ onBack }) {
     }, 850);
 
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [onComplete, running, score]);
 
   const start = () => {
     setScore(0);
     setTimeLeft(30);
     setRunning(true);
+    reportedRoundRef.current = false;
     setMessage('Tangkap sekarang.');
     setActiveCell(Math.floor(Math.random() * 9));
   };
@@ -704,13 +962,18 @@ function StarCatcherGame({ onBack }) {
     }
 
     if (index === activeCell) {
-      setScore(currentScore => currentScore + 1);
-      setMessage('Kena.');
+      setScore(currentScore => {
+        const nextScore = currentScore + 1;
+        setMessage(nextScore >= starTarget ? 'Target tercapai. Pertahankan sampai waktu habis.' : 'Bintang tertangkap. Cari yang berikutnya.');
+        return nextScore;
+      });
       setActiveCell(Math.floor(Math.random() * 9));
     } else {
-      setMessage('Meleset.');
+      setMessage('Meleset. Tunggu kotak yang menyala kuning.');
     }
   };
+
+  const targetProgress = Math.min(100, (score / starTarget) * 100);
 
   return (
     <GameShell
@@ -721,7 +984,18 @@ function StarCatcherGame({ onBack }) {
     >
       <div className="mini-stats">
         <div><span>Skor</span><strong>{score}</strong></div>
+        <div><span>Target</span><strong>{Math.min(score, starTarget)}/{starTarget}</strong></div>
         <div><span>Waktu</span><strong>{timeLeft}</strong></div>
+      </div>
+
+      <div className="star-mission-card">
+        <div>
+          <strong>Misi Star Catcher</strong>
+          <p>Tangkap {starTarget} bintang sebelum waktu habis. Tekan hanya kotak yang menyala emas.</p>
+        </div>
+        <div className="star-progress" aria-label={`Progress ${Math.round(targetProgress)} persen`}>
+          <span style={{ width: `${targetProgress}%` }} />
+        </div>
       </div>
 
       <div className="star-board">
@@ -732,43 +1006,74 @@ function StarCatcherGame({ onBack }) {
             type="button"
             onClick={() => hitCell(index)}
           >
-            {index === activeCell && running ? 'STAR' : ''}
+            {index === activeCell && running ? 'BINTANG' : ''}
           </button>
         ))}
       </div>
 
       <div className="game-message">{message}</div>
-      <button className="start-game" type="button" onClick={start}>Mulai Ronde</button>
+      <button className="start-game" type="button" onClick={start}>
+        {running ? 'Ulangi Ronde' : score > 0 ? 'Main Lagi' : 'Mulai Ronde'}
+      </button>
     </GameShell>
   );
 }
 
 function GamePage({ username, onExitGame, onLogout }) {
   const [selectedGame, setSelectedGame] = useState(null);
+  const [profile, setProfile] = useState(loadGameProfile);
+
+  const handleGameComplete = useCallback((gameId, rawScore) => {
+    const score = Math.max(0, Math.round(rawScore || 0));
+    const title = gameMenu.find(game => game.id === gameId)?.title || 'Game';
+    const earnedXp = rewardRules[gameId] ? rewardRules[gameId](score) : 30;
+
+    setProfile(currentProfile => {
+      const nextProfile = {
+        ...currentProfile,
+        xp: currentProfile.xp + earnedXp,
+        completed: currentProfile.completed.includes(gameId)
+          ? currentProfile.completed
+          : [...currentProfile.completed, gameId],
+        bestScores: {
+          ...currentProfile.bestScores,
+          [gameId]: Math.max(currentProfile.bestScores[gameId] || 0, score),
+        },
+        recent: [
+          { id: gameId, title, score, xp: earnedXp, time: Date.now() },
+          ...currentProfile.recent,
+        ].slice(0, 3),
+      };
+
+      saveGameProfile(nextProfile);
+      return nextProfile;
+    });
+  }, []);
 
   if (selectedGame === 'sky') {
-    return <SkyDashGame username={username} onBack={() => setSelectedGame(null)} />;
+    return <SkyDashGame username={username} onBack={() => setSelectedGame(null)} onComplete={handleGameComplete} />;
   }
 
   if (selectedGame === 'memory') {
-    return <MemoryMatchGame onBack={() => setSelectedGame(null)} />;
+    return <MemoryMatchGame onBack={() => setSelectedGame(null)} onComplete={handleGameComplete} />;
   }
 
   if (selectedGame === 'math') {
-    return <MathSprintGame onBack={() => setSelectedGame(null)} />;
+    return <MathSprintGame onBack={() => setSelectedGame(null)} onComplete={handleGameComplete} />;
   }
 
   if (selectedGame === 'color') {
-    return <ColorMatchGame onBack={() => setSelectedGame(null)} />;
+    return <ColorMatchGame onBack={() => setSelectedGame(null)} onComplete={handleGameComplete} />;
   }
 
   if (selectedGame === 'stars') {
-    return <StarCatcherGame onBack={() => setSelectedGame(null)} />;
+    return <StarCatcherGame onBack={() => setSelectedGame(null)} onComplete={handleGameComplete} />;
   }
 
   return (
     <GameMenu
       username={username}
+      profile={profile}
       onSelectGame={setSelectedGame}
       onExitGame={onExitGame}
       onLogout={onLogout}

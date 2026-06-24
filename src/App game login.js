@@ -1,8 +1,9 @@
 // Import stylesheet dan komponen halaman login/game
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import './App.css';
 import LoginPage from './LoginPage';
 import GamePage from './GamePage';
+import { onAuthChange, logoutUser } from './firebase/firestoreService';
 
 function Navbar({ username, onLogout }) {
   return (
@@ -24,10 +25,10 @@ function Navbar({ username, onLogout }) {
 
 function Leaderboard() {
   const topPlayers = [
-    { rank: 1, name: 'Najwa1', wins: 45, losses: 12 },
-    { rank: 2, name: 'Player2', wins: 38, losses: 18 },
-    { rank: 3, name: 'Player3', wins: 32, losses: 22 },
-    { rank: 4, name: 'Player4', wins: 28, losses: 25 },
+    { rank: 1, name: 'wawa1', wins: 45, losses: 12 },
+    { rank: 2, name: 'nopita2', wins: 38, losses: 18 },
+    { rank: 3, name: 'aliya3', wins: 32, losses: 22 },
+    { rank: 4, name: 'kaela4', wins: 28, losses: 25 },
     { rank: 5, name: 'Player5', wins: 24, losses: 31 },
   ];
 
@@ -149,17 +150,64 @@ function App() {
   const [username, setUsername] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [currentPage, setCurrentPage] = useState('dashboard');
+  const [authUser, setAuthUser] = useState(null);
 
-  const handleLogin = user => {
-    setUsername(user);
+  // Monitor Firebase auth state
+  useEffect(() => {
+    const unsubscribe = onAuthChange((user) => {
+      console.log('Auth state changed:', user ? user.email : 'No user');
+      if (user) {
+        const displayName = user.displayName && user.displayName.trim() 
+          ? user.displayName 
+          : (user.email ? user.email.split('@')[0] : 'Pemain');
+        console.log('Setting user:', displayName);
+        setAuthUser(user);
+        setUsername(displayName);
+        setIsLoggedIn(true);
+        setCurrentPage('dashboard');
+      } else {
+        console.log('User logged out');
+        setAuthUser(null);
+        setUsername('');
+        setIsLoggedIn(false);
+        setCurrentPage('dashboard');
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogin = (user) => {
+    console.log('Handle login called with user:', user?.email);
+    if (!user) {
+      console.error('No user provided to handleLogin');
+      return;
+    }
+    
+    const displayName = user.displayName && user.displayName.trim() 
+      ? user.displayName 
+      : (user.email ? user.email.split('@')[0] : 'Pemain');
+    
+    console.log('Setting username to:', displayName);
+    setAuthUser(user);
+    setUsername(displayName);
     setIsLoggedIn(true);
     setCurrentPage('dashboard');
   };
 
-  const handleLogout = () => {
-    setUsername('');
-    setIsLoggedIn(false);
-    setCurrentPage('dashboard');
+  const handleLogout = async () => {
+    console.log('Logging out...');
+    const result = await logoutUser();
+    if (result.success) {
+      console.log('Logout successful');
+      setAuthUser(null);
+      setUsername('');
+      setIsLoggedIn(false);
+      setCurrentPage('dashboard');
+    } else {
+      console.error('Logout failed:', result.error);
+      alert('Logout gagal: ' + result.error);
+    }
   };
 
   const handlePageChange = pageId => {
